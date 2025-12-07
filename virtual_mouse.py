@@ -4,120 +4,112 @@ import mediapipe as mp
 import pyautogui
 import time
 
-# --- AYARLAR ---
-wCam, hCam = 640, 480  # Kamera çözünürlüğü
-frameR = 75  # Çerçeve Daraltma (Frame Reduction) - Elini çok uzatmana gerek kalmasın diye
-smoothening = 7  # İmleç titremesini azaltmak için yumuşatma değeri
+#Settings
+wCam, hCam = 640, 480  #Cam resolution parameters
+frameR = 75  #Frame reduction to reduce hand movement
+smoothening = 7  #Smoothening value to reduce mouse vibration
 
-# PyAutoGUI Güvenlik ayarı (Mouse köşeye gidince hata vermesin)
+#Failsafe to not to give error when the mouse in the corner
 pyautogui.FAILSAFE = False
 
-# Ekran boyutlarını al
+#Get screen size parameters
 wScr, hScr = pyautogui.size()
 
-# MediaPipe Kurulumu
+#Mediapipe setup
 mp_hands = mp.solutions.hands
 hands = mp_hands.Hands(max_num_hands=1, min_detection_confidence=0.7, min_tracking_confidence=0.7)
 mp_draw = mp.solutions.drawing_utils
 
-cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)  # Windows için DSHOW
+cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)  #DSHOW for windows
 cap.set(3, wCam)
 cap.set(4, hCam)
 
 pTime = 0
-plocX, plocY = 0, 0  # Önceki lokasyon (Yumuşatma için)
-clocX, clocY = 0, 0  # Şimdiki lokasyon
+plocX, plocY = 0, 0  #Previous location for smoothening process
+clocX, clocY = 0, 0  #Location atm
 
 print("Sanal Fare Başlatıldı. Çıkmak için 'q' bas.")
 
 while True:
-    # 1. Görüntüyü al
     success, img = cap.read()
     if not success:
         break
 
-    # Görüntüyü aynala (Sağ-Sol karışmaması için önemli)
+    #Mirroring to prevent confusion
     img = cv2.flip(img, 1)
 
-    # 2. El tespiti yap
+    #2nd hand detection
     imgRGB = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     results = hands.process(imgRGB)
 
-    # El varsa işlemlere başla
+    #If hand exists start the processes
     if results.multi_hand_landmarks:
         for hand_landmarks in results.multi_hand_landmarks:
-            # Landmarkları çiz
             mp_draw.draw_landmarks(img, hand_landmarks, mp_hands.HAND_CONNECTIONS)
 
-            # Landmark listesini al (Koordinatlar)
+            #Take landmark list as coordinates
             lmList = []
             for id, lm in enumerate(hand_landmarks.landmark):
                 h, w, c = img.shape
                 cx, cy = int(lm.x * w), int(lm.y * h)
                 lmList.append([id, cx, cy])
 
-            # Eğer el tespit edildiyse
+            #If hand detected
             if len(lmList) != 0:
-                # Parmak uçlarının koordinatları
-                x1, y1 = lmList[8][1:]  # İşaret Parmağı (Index)
-                x2, y2 = lmList[12][1:]  # Orta Parmak (Middle)
+                #Fingertip coordinates
+                x1, y1 = lmList[8][1:]  #Index
+                x2, y2 = lmList[12][1:]  #Middle
 
-                # --- Hangi Parmaklar Havada? ---
-                # Basit bir mantık: Parmak ucu (8), ekleminden (6) daha yukarıdaysa açıktır.
-                # (Y koordinatı yukarı çıktıkça azalır, o yüzden < kullanıyoruz)
+                #which fingers are in the air
                 fingers = []
-                # İşaret parmağı kontrolü
+                #Index finger check
                 if lmList[8][2] < lmList[6][2]:
                     fingers.append(1)
                 else:
                     fingers.append(0)
 
-                # Orta parmak kontrolü
+                #Middle finger check
                 if lmList[12][2] < lmList[10][2]:
                     fingers.append(1)
                 else:
                     fingers.append(0)
 
-                # Sınır Kutusu Çiz (Kullanıcının elini hareket ettireceği alan)
+                #Border box
                 cv2.rectangle(img, (frameR, frameR), (wCam - frameR, hCam - frameR), (255, 0, 255), 2)
 
-                # --- MOD 1: Sadece İşaret Parmağı Havadaysa -> HAREKET MODU ---
+                #Mode 1: just index finger so movement mode
                 if fingers[0] == 1 and fingers[1] == 0:
-                    # Koordinatları Dönüştür (Kamera -> Ekran Boyutu)
-                    # np.interp(değer, [min_giriş, max_giriş], [min_çıkış, max_çıkış])
+                    #Convert coordinates from cam to screen size
+                    #np.interp(value, [min_entry, max_entry], [min_exit, max_exit])
                     x3 = np.interp(x1, (frameR, wCam - frameR), (0, wScr))
                     y3 = np.interp(y1, (frameR, hCam - frameR), (0, hScr))
-
-                    # Değerleri Yumuşat (Titremeyi engellemek için)
-                    clocX = plocX + (x3 - plocX) / smoothening
+                    
+                    clocX = plocX + (x3 - plocX) / smoothening #Smoothening to prevent vibration
                     clocY = plocY + (y3 - plocY) / smoothening
+                    
+                    pyautogui.moveTo(clocX, clocY) #Move the mouse
+                    
+                    cv2.circle(img, (x1, y1), 15, (255, 0, 255), cv2.FILLED) #Visual feedback
+                   
+                    plocX, plocY = clocX, clocY #Save current location
 
-                    # Mouse'u hareket ettir
-                    pyautogui.moveTo(clocX, clocY)
-
-                    # Görsel geri bildirim (Hareket modunda olduğunu göster)
-                    cv2.circle(img, (x1, y1), 15, (255, 0, 255), cv2.FILLED)
-
-                    # Şimdiki konumu kaydet
-                    plocX, plocY = clocX, clocY
-
-                # --- MOD 2: İşaret ve Orta Parmak Havadaysa -> TIKLAMA MODU ---
+                #Mode 2: both fingers so clicking mode
                 if fingers[0] == 1 and fingers[1] == 1:
-                    # İki parmak arasındaki mesafeyi bul
-                    length = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5  # Pisagor
+                    #Fınd distance between 2 fingers
+                    length = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5  #thanks to Pythagoras
 
-                    # Tıklama hazırlığı göstergesi (İki parmak ortasında nokta)
+                    #Show clicking mode as a point between 2 fingers
                     lineInfo = (x1, y1, x2, y2)
                     cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-                    cv2.circle(img, (cx, cy), 15, (0, 255, 0), cv2.FILLED)  # Yeşil renk
+                    cv2.circle(img, (cx, cy), 15, (0, 255, 0), cv2.FILLED) 
 
-                    # Eğer mesafe kısaysa (Parmaklar birleştiyse) -> TIKLA
+                    #If distance is short than click
                     if length < 40:
                         cv2.circle(img, (cx, cy), 15, (0, 255, 0), cv2.FILLED)
                         pyautogui.click()
-                        # Çift tıklamayı engellemek için minik bir bekleme eklenebilir ama şart değil.
+                        #I should add a cooldown to prevent double clicking
 
-    # FPS Göster
+    #Show fps
     cTime = time.time()
     fps = 1 / (cTime - pTime)
     pTime = cTime
@@ -128,4 +120,5 @@ while True:
         break
 
 cap.release()
+
 cv2.destroyAllWindows()
